@@ -81,16 +81,34 @@ this.minDelayMs = 2000; // Pausa de 2 segundos entre mensajes
    * Envía mensaje entrante a webhook URL configurada
    */
   async sendToWebhook(messageData) {
-    if (!this.webhookUrl) return;
+    // Con CRM_URL (direccion interna de Docker) se usa esa: la URL publica que
+    // registra el navegador falla desde el contenedor con "fetch failed".
+    const crmUrl = (process.env.CRM_URL || "").replace(/\/+$/, "");
+    const url = crmUrl ? `${crmUrl}/api/whatsapp/webhook` : this.webhookUrl;
+    if (!url) return;
 
     try {
-      await fetch(this.webhookUrl, {
+      const response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          // El webhook del CRM exige esta clave: sin ella cualquiera podia
+          // inyectar mensajes falsos.
+          "x-api-key": process.env.INTERNAL_API_KEY || "",
+        },
         body: JSON.stringify(messageData),
+        signal: AbortSignal.timeout(15000),
       });
+      if (!response.ok) {
+        const texto = await response.text().catch(() => "");
+        logger.error("El CRM rechazo el webhook", {
+          status: response.status,
+          body: texto.slice(0, 300),
+          messageId: messageData.messageId,
+        });
+      }
     } catch (error) {
-      logger.error("Error al enviar webhook", { error: error.message });
+      logger.error("Error al enviar webhook", { error: error.message, url });
     }
   }
 
